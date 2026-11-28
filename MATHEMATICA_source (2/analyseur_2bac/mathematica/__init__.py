@@ -1,0 +1,5 @@
+APP_NAME = "MATHÉMATICA"
+APP_ID = "MATHEMATICA"
+APP_SUBTITLE = "Advanced Function Analyzer"
+APP_TAGLINE = "Understand. Calculate. Visualize."
+APP_VERSION = "1.0.0"

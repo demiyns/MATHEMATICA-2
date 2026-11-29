@@ -1,0 +1,83 @@
+name: Build MATHEMATICA (Windows)
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Localiser le dossier du projet
+        run: |
+          Write-Host "Contenu de la racine du depot :"
+          Get-ChildItem -Force | ForEach-Object { Write-Host "  $($_.Name)" }
+          $spec = Get-ChildItem -Path . -Recurse -Filter MATHEMATICA.spec -File | Select-Object -First 1
+          if (-not $spec) { Write-Error "MATHEMATICA.spec introuvable : le projet n'a pas ete pousse en entier."; exit 1 }
+          $dir = (Resolve-Path -Relative $spec.DirectoryName) -replace '\\','/' -replace '^\./',''
+          if ([string]::IsNullOrEmpty($dir)) { $dir = "." }
+          Write-Host "Dossier du projet : $dir"
+          "PROJECT_DIR=$dir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Installer les dependances
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          python -m pip install --upgrade pip
+          if (Test-Path requirements-desktop.txt) {
+            python -m pip install -r requirements-desktop.txt
+          } else {
+            Write-Warning "requirements-desktop.txt absent : installation de la liste integree."
+            python -m pip install "sympy>=1.12" "numpy>=1.24" "scipy>=1.10" "mpmath>=1.3" "matplotlib>=3.7" "reportlab>=4.0" "Pillow>=10.0" "PySide6>=6.6"
+          }
+          python -m pip install "pyinstaller>=6.0"
+          python -m PyInstaller --version
+          python -m pip list
+
+      - name: Generer logo, icone et ecran de demarrage
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: python tools/make_assets.py
+
+      - name: Tests mathematiques
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: python -m unittest discover -s tests
+
+      - name: Compiler MATHEMATICA.exe (PyInstaller)
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          python -m PyInstaller --noconfirm --clean MATHEMATICA.spec
+          if (-not (Test-Path dist/MATHEMATICA/MATHEMATICA.exe)) { Write-Error "MATHEMATICA.exe n'a pas ete cree"; exit 1 }
+
+      - name: Auto-test de l'executable
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          $p = Start-Process .\dist\MATHEMATICA\MATHEMATICA.exe -ArgumentList "--selftest" -Wait -PassThru
+          Get-Content "$env:TEMP\mathematica_selftest.txt"
+          if ($p.ExitCode -ne 0) { exit 1 }
+
+      - name: Installateur (Inno Setup)
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          & $iscc installer\MATHEMATICA.iss
+          if (-not (Test-Path dist/Setup_MATHEMATICA.exe)) { Write-Error "Setup_MATHEMATICA.exe n'a pas ete cree"; exit 1 }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MATHEMATICA-windows
+          path: |
+            ${{ env.PROJECT_DIR }}/dist/Setup_MATHEMATICA.exe
+            ${{ env.PROJECT_DIR }}/dist/MATHEMATICA/
